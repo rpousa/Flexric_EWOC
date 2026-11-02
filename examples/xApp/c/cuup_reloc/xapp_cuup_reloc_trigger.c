@@ -49,6 +49,7 @@
  *   RELOC_CONSECUTIVE      default 3      reports in a row
  *   RELOC_PERIOD_MS        default 1000   KPM report period
  *   RELOC_UE               default 0      only watch this rrc_ue_id (0 = any)
+ *   RELOC_SST              default 0      only watch this slice's DRB (0 = any)
  *   RELOC_TARGET_CUUP      default -1     gNB-CU-UP ID to move to (-1 = any other)
  *   RELOC_LINGER_S         default 30     keep reporting after the trigger
  *   RELOC_TIMEOUT_S        default 600    give up if nothing triggers
@@ -102,6 +103,7 @@ typedef struct {
   int consecutive;
   uint64_t period_ms;
   uint32_t only_ue;
+  uint8_t only_sst;
   long target_cuup;
   int linger_s;
   int timeout_s;
@@ -211,6 +213,8 @@ static int ue_slot(uint32_t rrc_ue_id, uint8_t sst) // with mtx held
 static void on_value(uint32_t rrc_ue_id, uint8_t sst, bool is_guard, double v)
 {
   if (cfg.only_ue != 0 && rrc_ue_id != cfg.only_ue)
+    return;
+  if (cfg.only_sst != 0 && sst != cfg.only_sst)
     return;
 
   const int64_t now = time_now_us();
@@ -520,6 +524,7 @@ int main(int argc, char* argv[])
   cfg.consecutive = (int)env_double("RELOC_CONSECUTIVE", 3);
   cfg.period_ms = (uint64_t)env_double("RELOC_PERIOD_MS", 1000);
   cfg.only_ue = (uint32_t)env_double("RELOC_UE", 0);
+  cfg.only_sst = (uint8_t)env_double("RELOC_SST", 0);
   cfg.target_cuup = strtol(env_str("RELOC_TARGET_CUUP", "-1"), NULL, 0);
   cfg.linger_s = (int)env_double("RELOC_LINGER_S", 30);
   cfg.timeout_s = (int)env_double("RELOC_TIMEOUT_S", 600);
@@ -540,6 +545,8 @@ int main(int argc, char* argv[])
       printf("[RELOC] guard: only while %s %s %g\n", cfg.guard, cfg.guard_lt ? "<" : ">", cfg.guard_threshold);
     if (cfg.only_ue)
       printf("[RELOC] watching only rrc_ue_id %u\n", cfg.only_ue);
+    if (cfg.only_sst)
+      printf("[RELOC] watching only SST %u\n", cfg.only_sst);
     if (cfg.target_cuup >= 0)
       printf("[RELOC] target gNB-CU-UP ID %ld (0x%lx)\n", cfg.target_cuup, cfg.target_cuup);
     else
