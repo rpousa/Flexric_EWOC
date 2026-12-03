@@ -507,3 +507,14 @@ e2ap_msg_t e2ap_handle_connection_update_agent(e2_agent_t* ag, const e2ap_msg_t*
   return ans; 
 }
 
+// For the E2 hold (e2_agent.c). Exported under their own names: the RIC has a
+// non-static stop_pending_event() too, and the FlexRIC tests link both.
+bool e2_agent_stop_ind_event(e2_agent_t* ag, ric_gen_id_t id)
+{
+  return stop_ind_event(ag, id);
+}
+
+void e2_agent_stop_pending_event(e2_agent_t* ag, pending_event_t event)
+{
+  stop_pending_event(ag, event);
+}

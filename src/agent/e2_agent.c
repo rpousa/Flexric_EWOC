@@ -321,8 +321,9 @@ async_event_t next_async_event_agent(e2_agent_t* ag)
   return e;
 }
 
-bool stop_ind_event(e2_agent_t* ag, ric_gen_id_t id);           // msg_handler_agent.c
-void stop_pending_event(e2_agent_t* ag, pending_event_t event); // msg_handler_agent.c
+
+bool e2_agent_stop_ind_event(e2_agent_t* ag, ric_gen_id_t id);           // msg_handler_agent.c
+void e2_agent_stop_pending_event(e2_agent_t* ag, pending_event_t event); // msg_handler_agent.c
 
 static
 void send_setup_request_agent(e2_agent_t* ag)
@@ -362,10 +363,10 @@ void hold_agent(e2_agent_t* ag)
     ids[k++] = ev->ric_id;
   }
   for (size_t i = 0; i < k; ++i)
-    stop_ind_event(ag, ids[i]);
+    e2_agent_stop_ind_event(ag, ids[i]);
   free(ids);
 
-  stop_pending_event(ag, SETUP_REQUEST_PENDING_EVENT);
+  e2_agent_stop_pending_event(ag, SETUP_REQUEST_PENDING_EVENT);
 
   rm_fd_asio_agent(&ag->io, ag->ep.base.fd); // also closes the socket
   *(int*)(&ag->ep.base.fd) = -1;
