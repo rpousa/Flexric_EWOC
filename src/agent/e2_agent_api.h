@@ -39,5 +39,10 @@ void stop_agent_api(void);
 
 void async_event_agent_api(uint32_t ric_req_id, void* ind_data);
 
+// E2 hold for checkpoint/restore: hold != 0 closes the association to the
+// nearRT-RIC, 0 reconnects. No-op if the agent is not running.
+void hold_agent_api(int hold);
+int held_agent_api(void);
+
 #endif
 

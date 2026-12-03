@@ -85,6 +85,14 @@ typedef struct e2_agent_s
 
   atomic_bool stop_token;
   atomic_bool agent_stopped;
+
+  // E2 hold (checkpoint/restore of the E2 node with CRIU, which cannot dump
+  // SCTP sockets): hold closes the association and drops the subscriptions,
+  // resume reconnects and sends a new E2 SETUP-REQUEST. Requested from any
+  // thread through hold_efd, carried out by the agent thread.
+  int hold_efd;
+  atomic_int hold_cmd; // 1 = hold, 2 = resume
+  atomic_bool held;
 } e2_agent_t;
 
 e2_agent_t* e2_init_agent(const char* addr, int port, global_e2_node_id_t ge2nid, sm_io_ag_ran_t io, char const*  libs_dir);
@@ -95,6 +103,10 @@ void e2_start_agent(e2_agent_t* ag);
 void e2_free_agent(e2_agent_t* ag);
      
 void e2_async_event_agent(e2_agent_t* ag, uint32_t ric_req_id, void* ind_data);
+
+// hold = true: close the association to the nearRT-RIC; false: reconnect
+void e2_agent_request_hold(e2_agent_t* ag, bool hold);
+bool e2_agent_is_held(e2_agent_t* ag);
 
 ///////////////////////////////////////////////
 // E2AP AGENT FUNCTIONAL PROCEDURES MESSAGES //

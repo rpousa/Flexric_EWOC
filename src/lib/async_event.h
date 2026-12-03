@@ -35,6 +35,7 @@ typedef enum
   INDICATION_EVENT,
   APERIODIC_INDICATION_EVENT,
   PENDING_EVENT,
+  HOLD_EVENT, // agent only: E2 hold/resume requested (e2_agent_request_hold)
 
   UNKNOWN_EVENT,
 } async_event_e;

@@ -123,6 +123,17 @@ void stop_agent_api(void)
   assert(rc == 0);
 }
 
+void hold_agent_api(int hold)
+{
+  if (agent != NULL)
+    e2_agent_request_hold(agent, hold != 0);
+}
+
+int held_agent_api(void)
+{
+  return agent != NULL && e2_agent_is_held(agent);
+}
+
 void async_event_agent_api(uint32_t ric_req_id, void* ind_data)
 {
   assert(agent != NULL);

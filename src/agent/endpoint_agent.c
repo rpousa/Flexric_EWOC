@@ -106,6 +106,10 @@ void e2ap_send_bytes_agent(e2ap_ep_ag_t* ep, byte_array_t ba)
   assert(ep != NULL);
   assert(ba.buf && ba.len > 0);
 
+  // E2 hold: no association, drop (indications, answers) instead of asserting
+  if (ep->base.fd < 0)
+    return;
+
   sctp_msg_t msg = { .info.addr = ep->to,
                      .info.sri = ep->sri,
                      .ba = ba};

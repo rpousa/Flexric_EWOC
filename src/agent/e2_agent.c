@@ -33,6 +33,12 @@
 #include "util/compare.h"
 
 #include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include "util/alg_ds/ds/assoc_container/assoc_rb_tree.h"
+#include <unistd.h>
 #include <stdio.h>
 
 static
@@ -285,6 +291,9 @@ async_event_t next_async_event_agent(e2_agent_t* ag)
   if(fd == -1){ // no event happened. Just for checking the stop_token condition
     e.type = CHECK_STOP_TOKEN_EVENT;
 
+  } else if (fd == ag->hold_efd){
+    e.type = HOLD_EVENT;
+
   } else if (net_pkt(ag, fd) == true){
     e.msg = e2ap_recv_msg_agent(&ag->ep);
     if(e.msg.type == SCTP_MSG_NOTIFICATION){
@@ -310,6 +319,89 @@ async_event_t next_async_event_agent(e2_agent_t* ag)
     assert(0!=0 && "Unknown event happened!");
   }
   return e;
+}
+
+bool stop_ind_event(e2_agent_t* ag, ric_gen_id_t id);           // msg_handler_agent.c
+void stop_pending_event(e2_agent_t* ag, pending_event_t event); // msg_handler_agent.c
+
+static
+void send_setup_request_agent(e2_agent_t* ag)
+{
+  e2_setup_request_t sr = gen_setup_request(&ag->ap.version.type, ag);
+  defer({ e2ap_free_setup_request(&sr);  } );
+
+  printf("[E2-AGENT]: E2 SETUP-REQUEST tx \n");
+  byte_array_t ba = e2ap_enc_setup_request_ag(&ag->ap, &sr);
+  defer({free_byte_array(ba); } );
+
+  // A pending event is created along with a timer of 3000 ms,
+  // after which an event will be generated
+  pending_event_t ev = SETUP_REQUEST_PENDING_EVENT;
+  long const wait_ms = 3000;
+  int fd_timer = create_timer_ms_asio_agent(&ag->io, wait_ms, wait_ms);
+  bi_map_insert(&ag->pending, &fd_timer, sizeof(fd_timer), &ev, sizeof(ev));
+
+  e2ap_send_bytes_agent(&ag->ep, ba);
+}
+
+// Agent thread only. The RIC forgets this node and its subscriptions when the
+// association goes away; the xApps subscribe again after the new E2 SETUP.
+static
+void hold_agent(e2_agent_t* ag)
+{
+  if (ag->held)
+    return;
+
+  size_t const n = assoc_rb_tree_size(&ag->ind_event.right);
+  ric_gen_id_t* ids = calloc(n + 1, sizeof(*ids));
+  assert(ids != NULL && "Memory exhausted");
+  size_t k = 0;
+  void* end = assoc_rb_tree_end(&ag->ind_event.right);
+  for (void* it = assoc_rb_tree_front(&ag->ind_event.right); it != end && k < n; it = assoc_rb_tree_next(&ag->ind_event.right, it)) {
+    ind_event_t* ev = assoc_rb_tree_key(&ag->ind_event.right, it);
+    ids[k++] = ev->ric_id;
+  }
+  for (size_t i = 0; i < k; ++i)
+    stop_ind_event(ag, ids[i]);
+  free(ids);
+
+  stop_pending_event(ag, SETUP_REQUEST_PENDING_EVENT);
+
+  rm_fd_asio_agent(&ag->io, ag->ep.base.fd); // also closes the socket
+  *(int*)(&ag->ep.base.fd) = -1;
+  ag->held = true;
+  printf("[E2 AGENT]: E2 hold: association to the nearRT-RIC closed, %zu subscription(s) dropped\n", k);
+}
+
+static
+void resume_agent(e2_agent_t* ag)
+{
+  if (!ag->held)
+    return;
+
+  char addr[16] = {0};
+  strncpy(addr, (char const*)(&ag->ep.base.addr), 15);
+  int const port = ag->ep.base.port;
+  e2ap_init_ep_agent(&ag->ep, addr, port);
+  add_fd_asio_agent(&ag->io, ag->ep.base.fd);
+  ag->held = false;
+  printf("[E2 AGENT]: E2 resume: reconnecting to the nearRT-RIC %s:%d\n", addr, port);
+  send_setup_request_agent(ag);
+}
+
+void e2_agent_request_hold(e2_agent_t* ag, bool hold)
+{
+  assert(ag != NULL);
+  atomic_store(&ag->hold_cmd, hold ? 1 : 2);
+  uint64_t one = 1;
+  ssize_t const rc = write(ag->hold_efd, &one, sizeof(one));
+  assert(rc == sizeof(one));
+}
+
+bool e2_agent_is_held(e2_agent_t* ag)
+{
+  assert(ag != NULL);
+  return ag->held;
 }
 
 static
@@ -417,6 +509,17 @@ void e2_event_loop_agent(e2_agent_t* ag)
           free_sctp_msg(&e.msg);
           break;
         }
+      case HOLD_EVENT:
+        {
+          uint64_t v;
+          while (read(ag->hold_efd, &v, sizeof(v)) == sizeof(v)) {} // non-blocking: drain
+          int const cmd = atomic_exchange(&ag->hold_cmd, 0);
+          if (cmd == 1)
+            hold_agent(ag);
+          else if (cmd == 2)
+            resume_agent(ag);
+          break;
+        }
       case CHECK_STOP_TOKEN_EVENT:
         {
           break;
@@ -450,6 +553,12 @@ e2_agent_t* e2_init_agent(const char* addr, int port, global_e2_node_id_t ge2nid
 
   add_fd_asio_agent(&ag->io, ag->ep.base.fd);
 
+  ag->hold_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  assert(ag->hold_efd > 0);
+  add_fd_asio_agent(&ag->io, ag->hold_efd);
+  ag->hold_cmd = 0;
+  ag->held = false;
+
   init_ap(&ag->ap.base.type);
 
   ag->sz_handle_msg = sizeof(ag->handle_msg)/sizeof(ag->handle_msg[0]);
@@ -482,25 +591,7 @@ void e2_start_agent(e2_agent_t* ag)
 {
   assert(ag != NULL);
 
-  // Resend the subscription request message
-  e2_setup_request_t sr = gen_setup_request(&ag->ap.version.type, ag); 
-  defer({ e2ap_free_setup_request(&sr);  } );
-
-  printf("[E2-AGENT]: E2 SETUP-REQUEST tx \n");
-  byte_array_t ba = e2ap_enc_setup_request_ag(&ag->ap, &sr); 
-  defer({free_byte_array(ba); } ); 
-
-  // A pending event is created along with a timer of 3000 ms,
-  // after which an event will be generated
-  pending_event_t ev = SETUP_REQUEST_PENDING_EVENT;
-  long const wait_ms = 3000;
-  int fd_timer = create_timer_ms_asio_agent(&ag->io, wait_ms, wait_ms); 
-  //printf("fd_timer with value created == %d\n", fd_timer);
-
-  bi_map_insert(&ag->pending, &fd_timer, sizeof(fd_timer), &ev, sizeof(ev)); 
-
-  // Send the message
-  e2ap_send_bytes_agent(&ag->ep, ba);
+  send_setup_request_agent(ag);
 
   e2_event_loop_agent(ag);
 }
