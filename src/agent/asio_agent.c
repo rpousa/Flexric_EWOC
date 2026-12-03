@@ -146,6 +146,11 @@ int event_asio_agent(asio_agent_t const* io)
   const int timeout_ms = 1000;
 
   const int events_ready = epoll_wait(io->efd, events, maxevents, timeout_ms);
+  // EINTR: a signal or a ptrace stop (CRIU freezes/seizes the process for a
+  // checkpoint) interrupted the wait. Not an error: report "no event", the
+  // caller just checks its stop token and waits again.
+  if (events_ready < 0 && errno == EINTR)
+    return -1;
   if (events_ready < 0) {
     fprintf(stderr, "epoll_wait() returned -1: errno %d, %s\n", errno, strerror(errno));
     assert(0);
