@@ -380,7 +380,7 @@ void resume_agent(e2_agent_t* ag)
     return;
 
   char addr[16] = {0};
-  strncpy(addr, (char const*)(&ag->ep.base.addr), 15);
+  memcpy(addr, (char const*)(&ag->ep.base.addr), sizeof(addr) - 1); // NUL-terminated by the init
   int const port = ag->ep.base.port;
   e2ap_init_ep_agent(&ag->ep, addr, port);
   add_fd_asio_agent(&ag->io, ag->ep.base.fd);
@@ -395,7 +395,8 @@ void e2_agent_request_hold(e2_agent_t* ag, bool hold)
   atomic_store(&ag->hold_cmd, hold ? 1 : 2);
   uint64_t one = 1;
   ssize_t const rc = write(ag->hold_efd, &one, sizeof(one));
-  assert(rc == sizeof(one));
+  assert(rc == (ssize_t)sizeof(one));
+  (void)rc; // NDEBUG
 }
 
 bool e2_agent_is_held(e2_agent_t* ag)
@@ -512,7 +513,7 @@ void e2_event_loop_agent(e2_agent_t* ag)
       case HOLD_EVENT:
         {
           uint64_t v;
-          while (read(ag->hold_efd, &v, sizeof(v)) == sizeof(v)) {} // non-blocking: drain
+          while (read(ag->hold_efd, &v, sizeof(v)) == (ssize_t)sizeof(v)) {} // non-blocking: drain
           int const cmd = atomic_exchange(&ag->hold_cmd, 0);
           if (cmd == 1)
             hold_agent(ag);
